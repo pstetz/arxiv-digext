@@ -1,0 +1,84 @@
+# arXiv Digest — configuration
+# Edit this file to customize your paper discovery experience.
+
+# arXiv category codes to watch.
+# Common physics categories:
+#   hep-ph   High Energy Physics - Phenomenology
+#   hep-th   High Energy Physics - Theory
+#   hep-ex   High Energy Physics - Experiment
+#   gr-qc    General Relativity and Quantum Cosmology
+#   astro-ph.CO  Cosmology and Nongalactic Astrophysics
+#   astro-ph.HE  High Energy Astrophysical Phenomena
+#   quant-ph Quantum Physics
+#   cond-mat.mes-hall  Mesoscale and Nanoscale Physics
+categories:
+  - hep-ph
+  - gr-qc
+  - hep-th
+
+# How far back to look when fetching papers (days).
+# Use 1 for a daily digest, 7 for a weekly sweep.
+fetch_days: 1
+
+# Maximum papers to fetch per category per run.
+fetch_max_per_category: 100
+
+# Scoring weights — must sum to 1.0.
+# Set a weight to 0 to disable that signal entirely.
+scoring:
+  weights:
+    # Boost for papers in your preferred categories (see category_boost below)
+    category: 0.15
+    # log-scaled citation count (more meaningful for older/classic papers)
+    citation: 0.35
+    # TF-IDF cosine similarity to your liked-paper preference vector
+    semantic: 0.50
+
+  # Extra multiplier applied to papers in these "priority" categories.
+  # Papers in non-listed categories still appear but score lower.
+  category_boost:
+    hep-ph: 1.0
+    gr-qc: 1.0
+    hep-th: 0.9
+
+  # Citation scoring: papers newer than this many days are treated as
+  # "new" and their citation count is not penalized for being low.
+  citation_new_paper_days: 180
+
+  # Cap on citation score (log scale) to prevent mega-cited papers from
+  # drowning out everything else.
+  citation_log_cap: 10.0
+
+# Digest output settings
+digest:
+  max_papers: 30
+  output_file: digest.md
+  # Group papers by category in the digest
+  group_by_category: true
+
+# Semantic Scholar API settings
+semantic_scholar:
+  enabled: true
+  # Seconds to wait between requests (free tier: ~1 req/sec)
+  rate_limit_delay: 1.1
+  # Only fetch citations for papers older than this many days
+  # (new papers have no citations yet — skip to save API calls)
+  min_age_days: 30
+
+# Feature flags — all LLM features are off by default
+features:
+  # Use sentence-transformers instead of TF-IDF for embeddings.
+  # Better quality but requires ~500MB model download on first run.
+  sentence_transformers: false
+
+  # After fetching, use an LLM to write a one-paragraph synthesis of each
+  # paper and store it in the database. Requires ANTHROPIC_API_KEY.
+  llm_synthesis: false
+
+  # Use an LLM to score papers against your preference profile.
+  # Requires ANTHROPIC_API_KEY.
+  llm_scoring: false
+
+  # After the feedback loop, use an LLM to update preferences.md with
+  # richer topic descriptions. Requires ANTHROPIC_API_KEY.
+  llm_preference_update: false

@@ -1,0 +1,13 @@
+arxiv>=2.1.0
+requests>=2.31.0
+scikit-learn>=1.4.0
+numpy>=1.26.0
+pyyaml>=6.0.1
+rich>=13.7.0
+click>=8.1.7
+
+# Optional: better embeddings (heavier, no API tokens needed)
+# sentence-transformers>=2.6.0
+
+# Optional: LLM synthesis (requires ANTHROPIC_API_KEY)
+# anthropic>=0.25.0

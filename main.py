@@ -60,13 +60,17 @@ def cli():
 
 @cli.command()
 @click.pass_context
-def run(ctx):
+@click.option("--days", default=None, type=int,
+              help="Override fetch_days from config.yaml for this run.")
+def run(ctx, days):
     """Fetch papers, pull citations, score, and write digest. Full pipeline."""
     cfg = load_config()
-    ctx.invoke(fetch)
+    ctx.invoke(fetch, days=days)
     ctx.invoke(citations)
-    ctx.invoke(score)
-    ctx.invoke(digest)
+    ctx.invoke(score, days=days)
+    ctx.invoke(digest, days=days)
+    if cfg.get("features", {}).get("llm_synthesis", False):
+        ctx.invoke(synthesize, days=days)
 
 
 # ---------------------------------------------------------------------------
@@ -74,12 +78,14 @@ def run(ctx):
 # ---------------------------------------------------------------------------
 
 @cli.command()
-def fetch():
+@click.option("--days", default=None, type=int,
+              help="Override fetch_days from config.yaml.")
+def fetch(days):
     """Fetch recent papers from arXiv for configured categories."""
     cfg = load_config()
     categories = cfg.get("categories", [])
-    days = cfg.get("fetch_days", 1)
-    max_per = cfg.get("fetch_max_per_category", 100)
+    effective_days = days if days is not None else cfg.get("fetch_days", 7)
+    max_per = cfg.get("fetch_max_per_category", 200)
 
     if not categories:
         console.print("[yellow]No categories configured in config.yaml.[/yellow]")
@@ -87,10 +93,10 @@ def fetch():
 
     console.print(
         f"[bold]Fetching papers[/bold] from arXiv "
-        f"(categories: {', '.join(categories)}, last {days} day(s))"
+        f"(categories: {', '.join(categories)}, last {effective_days} day(s))"
     )
 
-    papers = fetch_all_categories(categories, days=days, max_per_category=max_per)
+    papers = fetch_all_categories(categories, days=effective_days, max_per_category=max_per)
     console.print(f"[green]✓[/green] Fetched [bold]{len(papers)}[/bold] papers.")
 
 
@@ -144,12 +150,14 @@ def citations():
 # ---------------------------------------------------------------------------
 
 @cli.command()
-def score():
+@click.option("--days", default=None, type=int,
+              help="Override fetch_days from config.yaml.")
+def score(days):
     """Score and rank papers using category, citation, and semantic signals."""
     cfg = load_config()
 
     console.print("[bold]Scoring papers…[/bold]")
-    papers = score_papers(cfg)
+    papers = score_papers(cfg, fetch_days=days)
 
     if not papers:
         console.print("[yellow]No papers to score.[/yellow]")
@@ -164,10 +172,12 @@ def score():
 # ---------------------------------------------------------------------------
 
 @cli.command()
-def digest():
+@click.option("--days", default=None, type=int,
+              help="Override fetch_days from config.yaml.")
+def digest(days):
     """Render the ranked digest to digest.md."""
     cfg = load_config()
-    fetch_days = cfg.get("fetch_days", 1)
+    fetch_days = days if days is not None else cfg.get("fetch_days", 7)
     papers = get_papers_since(fetch_days)
 
     if not papers:
@@ -178,6 +188,56 @@ def digest():
     output_file = cfg.get("digest", {}).get("output_file", "digest.md")
     render_digest(papers, cfg)
     console.print(f"[green]✓[/green] Digest written to [bold]{output_file}[/bold]")
+
+
+# ---------------------------------------------------------------------------
+# synthesize
+# ---------------------------------------------------------------------------
+
+@cli.command()
+@click.option("--days", default=None, type=int,
+              help="Override fetch_days from config.yaml.")
+@click.option("--top", default=20, show_default=True,
+              help="Number of top-scored papers to synthesize.")
+def synthesize(days, top):
+    """Generate LLM summaries for top papers and store them in the database."""
+    from arxiv_digest.llm import synthesize_paper
+    from arxiv_digest.db import upsert_synthesis, get_synthesis
+
+    cfg = load_config()
+    fetch_days = days if days is not None else cfg.get("fetch_days", 7)
+    papers = get_papers_since(fetch_days)
+
+    if not papers:
+        console.print("[yellow]No papers found. Run `fetch` first.[/yellow]")
+        return
+
+    papers.sort(key=lambda p: p.get("total_score") or 0.0, reverse=True)
+    candidates = [p for p in papers[:top] if not get_synthesis(p["arxiv_id"])]
+
+    if not candidates:
+        console.print("[dim]All top papers already have syntheses.[/dim]")
+        return
+
+    console.print(
+        f"[bold]Synthesizing[/bold] {len(candidates)} papers via Claude…"
+    )
+
+    for i, p in enumerate(candidates, 1):
+        aid = p["arxiv_id"]
+        title = p.get("title", "")
+        authors = p.get("authors", [])
+        abstract = p.get("abstract", "")
+        console.print(f"  [{i}/{len(candidates)}] {aid}", end="\r")
+        try:
+            summary = synthesize_paper(title, abstract, authors)
+            upsert_synthesis(aid, summary, model="claude-code-cli")
+        except Exception as e:
+            console.print(f"\n[yellow]  Skipped {aid}: {e}[/yellow]")
+
+    console.print(
+        f"\n[green]✓[/green] Syntheses written for [bold]{len(candidates)}[/bold] papers."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -204,7 +264,9 @@ def feedback(days):
         "[dim](l)ike  (d)islike  (s)kip  (q)uit[/dim]\n"
     )
 
-    liked = disliked = skipped = 0
+    liked_count = disliked_count = skipped_count = 0
+    liked_titles: list[str] = []
+    disliked_titles: list[str] = []
 
     for i, p in enumerate(papers, 1):
         aid     = p["arxiv_id"]
@@ -231,28 +293,43 @@ def feedback(days):
                 upsert_feedback(aid, liked=True)
                 add_liked_paper(aid)
                 console.print("[green]  ✓ Liked[/green]")
-                liked += 1
+                liked_count += 1
+                liked_titles.append(title or aid)
                 break
             elif choice in ("d", "dislike", "n", "no"):
                 upsert_feedback(aid, liked=False)
                 add_disliked_paper(aid)
                 console.print("[red]  ✗ Disliked[/red]")
-                disliked += 1
+                disliked_count += 1
+                disliked_titles.append(title or aid)
                 break
             elif choice in ("s", "skip", ""):
                 console.print("[dim]  Skipped[/dim]")
-                skipped += 1
+                skipped_count += 1
                 break
             elif choice in ("q", "quit", "exit"):
                 console.print("\n[dim]Exiting feedback mode.[/dim]")
-                _print_feedback_summary(liked, disliked, skipped)
+                _print_feedback_summary(liked_count, disliked_count, skipped_count)
                 return
             else:
                 console.print("[dim](l)ike  (d)islike  (s)kip  (q)uit[/dim]")
 
         console.print()
 
-    _print_feedback_summary(liked, disliked, skipped)
+    _print_feedback_summary(liked_count, disliked_count, skipped_count)
+
+    cfg = load_config()
+    if cfg.get("features", {}).get("llm_preference_update", False) and (liked_count or disliked_count):
+        from arxiv_digest.llm import update_preferences_topics
+        console.print("\n[dim]Updating preferences.md with Claude…[/dim]")
+        try:
+            updated = update_preferences_topics(liked_titles, disliked_titles)
+            if updated:
+                console.print("[green]✓[/green] preferences.md topics updated.")
+            else:
+                console.print("[dim]No changes to preferences.md.[/dim]")
+        except Exception as e:
+            console.print(f"[yellow]Could not update preferences: {e}[/yellow]")
 
 
 def _print_feedback_summary(liked: int, disliked: int, skipped: int) -> None:
@@ -266,6 +343,34 @@ def _print_feedback_summary(liked: int, disliked: int, skipped: int) -> None:
         console.print(
             "[dim]Run [bold]score[/bold] again to refresh rankings with your feedback.[/dim]"
         )
+
+
+# ---------------------------------------------------------------------------
+# status
+# ---------------------------------------------------------------------------
+
+@cli.command()
+def status():
+    """Check whether the arXiv API is reachable (not rate-limited)."""
+    import urllib.request
+    import urllib.error
+
+    url = "https://export.arxiv.org/api/query?search_query=cat:gr-qc&max_results=1"
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "arxiv-digest/1.0 (github.com/pstetz/arxiv-digest)"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            resp.read()
+        console.print("[green]✓[/green] arXiv API is reachable.")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            console.print("[red]✗[/red] Rate-limited (429). Try again in a few minutes.")
+        else:
+            console.print(f"[red]✗[/red] HTTP {exc.code}: {exc.reason}")
+    except Exception as exc:
+        console.print(f"[red]✗[/red] {exc}")
 
 
 # ---------------------------------------------------------------------------

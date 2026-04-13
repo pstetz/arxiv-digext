@@ -31,6 +31,9 @@ Papers you've marked as liked (via `feedback`) or added manually.
 Format: `- ARXIV_ID — optional note`
 
 <!-- arxiv_digest: liked_papers_start -->
+https://arxiv.org/abs/1207.3123
+https://arxiv.org/abs/hep-th/0410270
+https://arxiv.org/abs/hep-th/0312216
 <!-- arxiv_digest: liked_papers_end -->
 
 ## Disliked Papers

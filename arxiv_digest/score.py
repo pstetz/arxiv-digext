@@ -7,6 +7,7 @@ Score and rank papers using a weighted combination of:
 
 import math
 from datetime import datetime, timezone
+from typing import Optional
 
 from .db import (
     get_papers_since,
@@ -20,13 +21,14 @@ from .embed import get_embedder
 from .preferences import load_preferences
 
 
-def score_papers(cfg: dict) -> list[dict]:
+def score_papers(cfg: dict, fetch_days: Optional[int] = None) -> list[dict]:
     """
     Score all papers fetched within the configured window and persist scores.
 
     Returns the papers sorted by total_score descending.
+    ``fetch_days`` overrides the value in cfg when provided.
     """
-    fetch_days = cfg.get("fetch_days", 1)
+    effective_days = fetch_days if fetch_days is not None else cfg.get("fetch_days", 1)
     scoring_cfg = cfg.get("scoring", {})
     weights = scoring_cfg.get("weights", {})
     w_cat  = float(weights.get("category", 0.15))
@@ -34,7 +36,7 @@ def score_papers(cfg: dict) -> list[dict]:
     w_sem  = float(weights.get("semantic", 0.50))
     features = cfg.get("features", {})
 
-    papers = get_papers_since(fetch_days)
+    papers = get_papers_since(effective_days)
     if not papers:
         return []
 
@@ -51,9 +53,9 @@ def score_papers(cfg: dict) -> list[dict]:
     citation_scores = _compute_citation_scores(papers, scoring_cfg)
 
     # ------------------------------------------------------------------
-    # 3. Semantic scores
+    # 3. Semantic scores (TF-IDF or LLM)
     # ------------------------------------------------------------------
-    semantic_scores = _compute_semantic_scores(arxiv_ids, cfg, features)
+    semantic_scores = _compute_semantic_scores(arxiv_ids, cfg, features, papers)
 
     # ------------------------------------------------------------------
     # 4. Combine and persist
@@ -140,7 +142,21 @@ def _compute_semantic_scores(
     arxiv_ids: list[str],
     cfg: dict,
     features: dict,
+    papers: Optional[list] = None,
 ) -> dict[str, float]:
+    # LLM scoring path — replaces TF-IDF when enabled
+    if features.get("llm_scoring", False) and papers:
+        from .llm import score_paper_llm
+        prefs = load_preferences()
+        papers_by_id = {p["arxiv_id"]: p for p in papers}
+        scores = {}
+        for aid in arxiv_ids:
+            p = papers_by_id.get(aid, {})
+            scores[aid] = score_paper_llm(
+                p.get("title", ""), p.get("abstract", ""), prefs
+            )
+        return scores
+
     use_st = features.get("sentence_transformers", False)
     embedder = get_embedder(use_sentence_transformers=use_st)
 

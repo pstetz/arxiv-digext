@@ -22,16 +22,29 @@ arxiv_digest/        # Main Python package
 data/                # SQLite DB and TF-IDF model cache (gitignored)
 ```
 
+## Git Workflow
+
+**Always create a new branch before making commits if currently on `main`.**
+
+```bash
+git checkout -b pstetz/<short-description>
+```
+
+Never commit directly to `main`. Check the current branch first with `git branch --show-current`.
+
 ## Key Conventions
 
 - All user-facing "Scout" references have been renamed to "Digest"
 - The HTML comment markers in `preferences.md` use the prefix `arxiv_digest:` — these are machine-managed and must stay in sync with the constants in `arxiv_digest/preferences.py`
-- LLM features are all off by default; they require `ANTHROPIC_API_KEY` and are gated by `features.*` flags in `config.yaml`
+- LLM features use the local `claude` CLI (via `arxiv_digest/llm.py`) — no `ANTHROPIC_API_KEY` needed; features are gated by `features.*` flags in `config.yaml`
 - SQLite DB lives at `data/papers.db`; do not commit it
 
 ## Running the Tool
 
 ```bash
-python main.py run       # full pipeline
-python main.py feedback  # interactive review
+python main.py run           # full pipeline
+python main.py run --days 102  # custom date window
+python main.py status        # check arXiv API reachability
+python main.py feedback      # interactive review
+python main.py synthesize    # generate LLM summaries for top papers
 ```

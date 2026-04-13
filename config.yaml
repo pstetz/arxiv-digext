@@ -17,11 +17,12 @@ categories:
   - hep-th
 
 # How far back to look when fetching papers (days).
-# Use 1 for a daily digest, 7 for a weekly sweep.
-fetch_days: 1
+# Use 7 for a weekly sweep, 730 for an initial 2-year historical import.
+# Override per-run with: python main.py fetch --days 730
+fetch_days: 30
 
 # Maximum papers to fetch per category per run.
-fetch_max_per_category: 100
+fetch_max_per_category: 2000
 
 # Scoring weights — must sum to 1.0.
 # Set a weight to 0 to disable that signal entirely.
@@ -51,7 +52,7 @@ scoring:
 
 # Digest output settings
 digest:
-  max_papers: 30
+  max_papers: 50
   output_file: digest.md
   # Group papers by category in the digest
   group_by_category: true
@@ -65,20 +66,22 @@ semantic_scholar:
   # (new papers have no citations yet — skip to save API calls)
   min_age_days: 30
 
-# Feature flags — all LLM features are off by default
+# Feature flags
 features:
   # Use sentence-transformers instead of TF-IDF for embeddings.
   # Better quality but requires ~500MB model download on first run.
   sentence_transformers: false
 
-  # After fetching, use an LLM to write a one-paragraph synthesis of each
-  # paper and store it in the database. Requires ANTHROPIC_API_KEY.
-  llm_synthesis: false
+  # After scoring, use Claude (via `claude -p`) to write a 2-3 sentence
+  # synthesis for the top papers and store them in the database.
+  # Syntheses appear in `python main.py show <id>` and digest.md.
+  llm_synthesis: true
 
-  # Use an LLM to score papers against your preference profile.
-  # Requires ANTHROPIC_API_KEY.
+  # Use Claude to score papers against your preference profile instead of
+  # TF-IDF. Much slower (one LLM call per paper) but more accurate.
+  # Recommended only for small fetches (fetch_days <= 7).
   llm_scoring: false
 
-  # After the feedback loop, use an LLM to update preferences.md with
-  # richer topic descriptions. Requires ANTHROPIC_API_KEY.
-  llm_preference_update: false
+  # After the feedback loop, use Claude to rewrite the Topics I Enjoy /
+  # Topics to Avoid sections of preferences.md based on your feedback.
+  llm_preference_update: true
